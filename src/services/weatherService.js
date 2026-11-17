@@ -1,85 +1,106 @@
-import axios from 'axios'
+const GEOCODING_URL = 'https://geocoding-api.open-meteo.com/v1/search'
+const FORECAST_URL = 'https://api.open-meteo.com/v1/forecast'
 
-const API_KEY = import.meta.env.VITE_OPENWEATHER_API_KEY
-const client = axios.create({
-  baseURL: 'https://api.openweathermap.org/data/2.5',
-  timeout: 10000,
-})
+const conditions = [
+  { codes: [0], label: 'Despejado', icon: '☀️' },
+  { codes: [1], label: 'Mayormente despejado', icon: '🌤️' },
+  { codes: [2], label: 'Parcialmente nublado', icon: '⛅' },
+  { codes: [3], label: 'Nublado', icon: '☁️' },
+  { codes: [45, 48], label: 'Niebla', icon: '🌫️' },
+  { codes: [51, 53, 55, 56, 57], label: 'Llovizna', icon: '🌦️' },
+  { codes: [61, 63, 65, 66, 67, 80, 81, 82], label: 'Lluvia', icon: '🌧️' },
+  { codes: [71, 73, 75, 77, 85, 86], label: 'Nieve', icon: '❄️' },
+  { codes: [95, 96, 99], label: 'Tormenta', icon: '⛈️' },
+]
 
-const fallback = {
-  current: {
-    city: 'Lima',
-    temp: 21,
-    feelsLike: 20,
-    humidity: 78,
-    wind: 14,
-    summary: 'Cielo parcialmente nublado con luz suave.',
-    localTime: '08:30',
-    condition: 'Cloudy',
-    icon: '⛅',
-  },
-  forecast: [
-    { day: 'Mon', min: 18, max: 23, icon: '⛅' },
-    { day: 'Tue', min: 17, max: 24, icon: '☀️' },
-    { day: 'Wed', min: 18, max: 22, icon: '🌦️' },
-    { day: 'Thu', min: 16, max: 21, icon: '🌧️' },
-    { day: 'Fri', min: 17, max: 23, icon: '⛅' },
-  ],
-}
-
-function weatherIcon(main) {
-  switch (main) {
-    case 'Clear': return '☀️'
-    case 'Rain': return '🌧️'
-    case 'Clouds': return '⛅'
-    case 'Thunderstorm': return '⛈️'
-    default: return '🌤️'
+function conditionFor(code) {
+  return conditions.find((condition) => condition.codes.includes(code)) || {
+    label: 'Condición variable',
+    icon: '🌤️',
   }
 }
 
-function formatTime(timestamp, timezone) {
-  return new Intl.DateTimeFormat('es-PE', {
+async function fetchJson(url, params) {
+  const query = new URLSearchParams(params)
+  const response = await fetch(`${url}?${query}`, { signal: AbortSignal.timeout(12000) })
+
+  if (!response.ok) {
+    throw new Error('El servicio meteorológico no está disponible por el momento.')
+  }
+
+  return response.json()
+}
+
+async function getForecast(latitude, longitude, city) {
+  const data = await fetchJson(FORECAST_URL, {
+    latitude: String(latitude),
+    longitude: String(longitude),
+    current: 'temperature_2m,relative_humidity_2m,apparent_temperature,is_day,weather_code,wind_speed_10m',
+    daily: 'weather_code,temperature_2m_max,temperature_2m_min',
+    forecast_days: '5',
+    timezone: 'auto',
+    wind_speed_unit: 'kmh',
+  })
+
+  if (!data.current || !data.daily || !data.timezone) {
+    throw new Error('No recibimos datos del clima para esta ubicación.')
+  }
+
+  const currentCondition = conditionFor(data.current.weather_code)
+  const localTime = new Intl.DateTimeFormat('es', {
     hour: '2-digit',
     minute: '2-digit',
-    timeZone: 'UTC',
-  }).format(new Date((timestamp + timezone) * 1000))
+    timeZone: data.timezone,
+  }).format(new Date())
+
+  return {
+    current: {
+      city,
+      temp: Math.round(data.current.temperature_2m),
+      feelsLike: Math.round(data.current.apparent_temperature),
+      humidity: data.current.relative_humidity_2m,
+      wind: Math.round(data.current.wind_speed_10m),
+      summary: currentCondition.label,
+      localTime,
+      condition: currentCondition.label,
+      icon: currentCondition.icon,
+    },
+    forecast: data.daily.time.map((date, index) => {
+      const forecastCondition = conditionFor(data.daily.weather_code[index])
+      return {
+        day: new Intl.DateTimeFormat('es', { weekday: 'short', timeZone: 'UTC' })
+          .format(new Date(`${date}T12:00:00Z`))
+          .replace('.', ''),
+        min: Math.round(data.daily.temperature_2m_min[index]),
+        max: Math.round(data.daily.temperature_2m_max[index]),
+        icon: forecastCondition.icon,
+      }
+    }),
+    timezone: data.timezone,
+    usingFallback: false,
+  }
 }
 
 export async function getWeatherByCity(city) {
-  if (!API_KEY) {
-    return { ...fallback, current: { ...fallback.current, city }, usingFallback: true }
+  const query = city.trim()
+  if (!query) throw new Error('Escribe una ciudad para buscar.')
+
+  const locationData = await fetchJson(GEOCODING_URL, {
+    name: query,
+    count: '1',
+    language: 'es',
+    format: 'json',
+  })
+  const location = locationData.results?.[0]
+
+  if (!location) {
+    throw new Error(`No encontramos "${query}". Revisa el nombre e inténtalo de nuevo.`)
   }
 
-  try {
-    const [currentResponse, forecastResponse] = await Promise.all([
-      client.get('/weather', { params: { q: city, appid: API_KEY, units: 'metric' } }),
-      client.get('/forecast', { params: { q: city, appid: API_KEY, units: 'metric' } }),
-    ])
+  const displayName = [location.name, location.country].filter(Boolean).join(', ')
+  return getForecast(location.latitude, location.longitude, displayName)
+}
 
-    const currentData = currentResponse.data
-    const grouped = forecastResponse.data.list.filter((item, index) => index % 8 === 0).slice(0, 5)
-
-    return {
-      current: {
-        city: currentData.name,
-        temp: Math.round(currentData.main.temp),
-        feelsLike: Math.round(currentData.main.feels_like),
-        humidity: currentData.main.humidity,
-        wind: Math.round(currentData.wind.speed * 3.6),
-        summary: currentData.weather[0].description,
-        localTime: formatTime(currentData.dt, currentData.timezone),
-        condition: currentData.weather[0].main,
-        icon: weatherIcon(currentData.weather[0].main),
-      },
-      forecast: grouped.map((item) => ({
-        day: new Intl.DateTimeFormat('en-US', { weekday: 'short' }).format(new Date(item.dt * 1000)),
-        min: Math.round(item.main.temp_min),
-        max: Math.round(item.main.temp_max),
-        icon: weatherIcon(item.weather[0].main),
-      })),
-      usingFallback: false,
-    }
-  } catch {
-    return { ...fallback, current: { ...fallback.current, city }, usingFallback: true }
-  }
+export function getWeatherByCoords(latitude, longitude) {
+  return getForecast(latitude, longitude, 'Mi ubicación')
 }

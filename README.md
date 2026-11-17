@@ -1,17 +1,17 @@
 # Weather Premium
 
-Weather Premium es una aplicacion Vue 3 para consultar clima actual y pronostico extendido con una UI inspirada en Apple Weather. Funciona sin backend y puede usar OpenWeather o un dataset local de respaldo.
+Tiempo es una aplicacion Vue 3 para consultar condiciones meteorologicas actuales y pronostico de cinco dias. Usa Open-Meteo para geocodificar ciudades y obtener los datos, sin requerir una clave API ni un backend.
 
 ## Descripcion
 
-Incluye busqueda por ciudad, clima actual, pronostico de 5 dias, hora local, humedad, viento, sensacion termica, modo oscuro y layout responsive.
+Incluye busqueda por ciudad, clima actual, pronostico diario de cinco dias, hora local de cada ubicacion, humedad, viento, sensacion termica, geolocalizacion, unidades Celsius/Fahrenheit, tema claro/oscuro y ciudades recientes.
 
 ## Tecnologias
 
 - Vue 3
 - Vite
 - Pinia
-- Axios
+- Open-Meteo Geocoding API y Forecast API
 - Composition API
 - ESLint
 
@@ -28,7 +28,7 @@ npm install
 cp .env.example .env
 ```
 
-Completa `VITE_OPENWEATHER_API_KEY` para consumir OpenWeather real. Sin clave, la app usa un fallback local.
+No se requiere configurar una API key. La app necesita conexion a internet para consultar Open-Meteo. Si el servicio no responde o no encuentra la ciudad, muestra un mensaje en vez de presentar valores de muestra como clima real.
 
 ## Scripts
 
